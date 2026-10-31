@@ -10,6 +10,12 @@ env/
 # ===== Python 运行产生的缓存 =====
 __pycache__/
 *.py[cod]
+
+# ===== pip 安装失败时留在当前目录的临时垃圾 =====
+pip-*
+pip.exe
+pip3*.exe
+*.whl
 *.egg-info/
 .pytest_cache/
 
