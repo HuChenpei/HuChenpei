@@ -1,0 +1,23 @@
+# ---- 第一阶段只用这些 ----
+openai>=1.40.0
+python-dotenv>=1.0.0
+pydantic>=2.5.0
+
+# ---- 第三阶段（RAG）需要 ----
+# numpy>=1.26.0
+# 真实向量库二选一，先用 Chroma 上手
+# chromadb>=0.4.22
+# pymilvus>=2.4.0
+# 真实 embedding / rerank（本地跑 bge 系列）
+# sentence-transformers>=2.7.0
+
+# ---- 第六阶段（LangGraph）需要 ----
+# langgraph>=0.2.0
+
+# ---- 第七阶段（MCP）需要 ----
+# mcp>=1.0.0
+
+# ---- 想加 Web 界面时 ----
+# fastapi>=0.110.0
+# uvicorn>=0.29.0
+# streamlit>=1.32.0
