@@ -63,6 +63,10 @@ def chat(messages, tools=None, temperature=0.2, **kwargs):
     resp = client.chat.completions.create(**params)
     cost_s = time.time() - t0
 
+    # 把最近一次的 usage 存成全局变量，方便上层统计累计成本
+    global LAST_USAGE
+    LAST_USAGE = resp.usage
+
     if resp.usage:
         print(
             f"    [用量] 输入 {resp.usage.prompt_tokens} tok · "
@@ -93,12 +97,19 @@ def text_of(message):
     return message.content or ""
 
 
-# 各家价格不一样，这里只是方便你算量级：元 / 千 token，自己按官网改
-PRICE_IN = 0.001
-PRICE_OUT = 0.002
+# DeepSeek 官方定价（2026-10，高峰时段，单位：元 / 千 token）
+#   deepseek-flash：输入 $0.3/百万，输出 $1.2/百万
+#   按 1 美元 ≈ 7.1 元换算
+#   低谷时段（北京时间 09:00-12:00、14:00-18:00 之外）价格减半
+PRICE_IN = 0.0021
+PRICE_OUT = 0.0085
 
 
 def cost_of(usage):
+    """把 usage 换算成人民币。注意价格是按「千 token」定的，所以要除以 1000。"""
     if not usage:
         return 0.0
-    return usage.prompt_tokens * PRICE_IN + usage.completion_tokens * PRICE_OUT
+    return (
+        usage.prompt_tokens / 1000 * PRICE_IN
+        + usage.completion_tokens / 1000 * PRICE_OUT
+    )
