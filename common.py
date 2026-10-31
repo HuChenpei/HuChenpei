@@ -29,6 +29,22 @@ if not API_KEY:
 
 client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
 
+# ---------------------------------------------------------------------------
+# 关于「思考模式」（DeepSeek V4 默认是开启的，这里我们默认关掉）
+#
+# 开启时，模型会先输出一段推理（reasoning_content）再给最终答案：
+#   好处：多步推理、数学、复杂决策更准
+#   代价：更慢、更贵，而且有两个坑——
+#     1. 思考模式下 temperature 参数会被忽略（不报错，但不起作用）
+#     2. 请求里带 tools 时，必须把上一轮的 reasoning_content 原样传回，
+#        否则接口直接返回 400
+#
+# 所以第一阶段先用非思考模式，把链路跑通、把参数搞明白。
+# 想试思考模式（建议 W5 学 ReAct 的时候）：
+#   chat(..., extra_body={"thinking": {"type": "enabled"}, "reasoning_effort": "high"})
+#   并在保存 assistant 消息时，额外存一个 "reasoning_content": msg.reasoning_content
+# ---------------------------------------------------------------------------
+
 
 def chat(messages, tools=None, temperature=0.2, **kwargs):
     """调一次模型，返回 assistant 的 message 对象。
@@ -39,6 +55,8 @@ def chat(messages, tools=None, temperature=0.2, **kwargs):
     if tools:
         params["tools"] = tools
         params["tool_choice"] = "auto"
+    params.setdefault("extra_body", {})
+    params["extra_body"].setdefault("thinking", {"type": "disabled"})
     params.update(kwargs)
 
     t0 = time.time()
@@ -56,7 +74,11 @@ def chat(messages, tools=None, temperature=0.2, **kwargs):
 def stream_chat(messages, temperature=0.2):
     """流式：一段一段 yield 出来，前端就是一格一格出字。"""
     stream = client.chat.completions.create(
-        model=MODEL, messages=messages, temperature=temperature, stream=True
+        model=MODEL,
+        messages=messages,
+        temperature=temperature,
+        stream=True,
+        extra_body={"thinking": {"type": "disabled"}},
     )
     for chunk in stream:
         if not chunk.choices:
