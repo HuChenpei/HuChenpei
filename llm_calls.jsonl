@@ -1,0 +1,4 @@
+{"ts": "2026-10-31 19:18:45", "model": "deepseek-flash", "ok": true, "attempt": 1, "latency": 0.981, "prompt_tokens": 11, "completion_tokens": 15, "finish_reason": "stop", "request_id": "963a5c47-afa8-48b8-b25b-752d01be166c", "total_latency": 0.982}
+{"ts": "2026-10-31 19:18:45", "model": "deepseek-flash", "ok": false, "attempt": 1, "latency": 0.017, "error": "APITimeoutError", "error_msg": "Request timed out.", "retryable": true}
+{"ts": "2026-10-31 19:18:45", "model": "deepseek-flash", "ok": false, "attempt": 2, "latency": 0.012, "error": "APITimeoutError", "error_msg": "Request timed out.", "retryable": true}
+{"ts": "2026-10-31 19:18:46", "model": "deepseek-flash", "ok": false, "attempt": 3, "latency": 0.014, "error": "APITimeoutError", "error_msg": "Request timed out.", "retryable": true}
