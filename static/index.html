@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Day 5 · 流式对话</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: "Microsoft YaHei", system-ui, sans-serif;
+    background: #f5f7fa; margin: 0; padding: 24px;
+    display: flex; justify-content: center;
+  }
+  .box { width: 100%; max-width: 760px; }
+  h1 { font-size: 20px; color: #1f3864; margin: 0 0 4px; }
+  .sub { color: #888; font-size: 13px; margin-bottom: 16px; }
+  #log {
+    background: #fff; border: 1px solid #dde3ec; border-radius: 10px;
+    height: 420px; overflow-y: auto; padding: 16px; margin-bottom: 12px;
+  }
+  .msg { margin-bottom: 12px; line-height: 1.7; white-space: pre-wrap; }
+  .you { color: #2e5c8a; font-weight: 600; }
+  .ai  { color: #262626; }
+  .meta { color: #999; font-size: 12px; margin-top: 4px; }
+  .row { display: flex; gap: 8px; }
+  #q {
+    flex: 1; padding: 12px 14px; border: 1px solid #dde3ec;
+    border-radius: 8px; font-size: 14px; font-family: inherit;
+  }
+  #q:focus { outline: 2px solid #2e5c8a33; border-color: #2e5c8a; }
+  button {
+    padding: 12px 22px; background: #1f3864; color: #fff; border: 0;
+    border-radius: 8px; font-size: 14px; cursor: pointer; font-family: inherit;
+  }
+  button:disabled { background: #9aa8bd; cursor: not-allowed; }
+  .cursor::after { content: "▍"; animation: blink 1s infinite; color: #2e5c8a; }
+  @keyframes blink { 50% { opacity: 0; } }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>Day 5 · 流式对话</h1>
+  <div class="sub">这个页面只做一件事：把服务器推过来的 SSE 一段段贴到屏幕上</div>
+
+  <div id="log"></div>
+
+  <div class="row">
+    <input id="q" placeholder="输入问题，回车发送（试试：用 200 字介绍杭州）" autocomplete="off">
+    <button id="send">发送</button>
+  </div>
+</div>
+
+<script>
+const log = document.getElementById('log');
+const q = document.getElementById('q');
+const btn = document.getElementById('send');
+
+function add(role, text) {
+  const d = document.createElement('div');
+  d.className = 'msg';
+  const tag = document.createElement('span');
+  tag.className = role === 'you' ? 'you' : 'ai';
+  tag.textContent = role === 'you' ? '你：' : 'AI：';
+  d.appendChild(tag);
+  const span = document.createElement('span');
+  span.textContent = text;
+  d.appendChild(span);
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+  return span;
+}
+
+async function send() {
+  const text = q.value.trim();
+  if (!text) return;
+  q.value = '';
+  btn.disabled = true;
+
+  add('you', text);
+  const aiSpan = add('ai', '');
+  aiSpan.classList.add('cursor');
+
+  const t0 = performance.now();
+  let firstAt = null;
+
+  try {
+    // 关键：用 fetch + ReadableStream 逐块读，而不是 EventSource（EventSource 只能 GET）
+    const resp = await fetch('/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text })
+    });
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+
+      // SSE 用两个换行分隔事件
+      const parts = buffer.split('\n\n');
+      buffer = parts.pop();   // 最后一段可能不完整，留着
+
+      for (const part of parts) {
+        if (!part.startsWith('data: ')) continue;
+        const payload = part.slice(6);
+
+        if (payload === '[DONE]') continue;
+
+        const obj = JSON.parse(payload);
+        if (obj.text) {
+          if (firstAt === null) firstAt = performance.now() - t0;
+          aiSpan.textContent += obj.text;
+          log.scrollTop = log.scrollHeight;
+        }
+        if (obj.done) {
+          aiSpan.classList.remove('cursor');
+          const total = ((performance.now() - t0) / 1000).toFixed(2);
+          const meta = document.createElement('div');
+          meta.className = 'meta';
+          meta.textContent = `首字 ${(firstAt / 1000).toFixed(2)}s · 总 ${total}s · ${obj.chars} 字`;
+          aiSpan.parentElement.appendChild(meta);
+        }
+      }
+    }
+  } catch (e) {
+    aiSpan.textContent = '出错了：' + e.message;
+    aiSpan.classList.remove('cursor');
+  } finally {
+    btn.disabled = false;
+    q.focus();
+  }
+}
+
+btn.addEventListener('click', send);
+q.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+</script>
+</body>
+</html>
