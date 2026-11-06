@@ -20,6 +20,9 @@ from common import MODEL
 # 保留最近多少条消息（不含 system）
 MAX_MESSAGES = 8
 
+STREAM_TEXT = ""
+STREAM_USAGE = None
+
 
 def estimate_tokens(messages):
     """粗估 token 数：中文大约 1 字 ≈ 0.6~1 token，这里用 2 字符 ≈ 1 token 估。
@@ -45,6 +48,38 @@ def trim(history, keep=MAX_MESSAGES):
     dropped = len(rest) - keep
     print(f"    [裁剪] 上下文超限，丢掉最早 {dropped} 条消息")
     return system + rest[-keep:]
+
+
+def stream_text(history, temperature=0.2):
+    """流式发请求：边收边 yield 片段；结束后把全文和本轮用量存到模块级变量。"""
+    global STREAM_TEXT, STREAM_USAGE
+    STREAM_TEXT = ""
+    STREAM_USAGE = None
+
+    stream = common.client.chat.completions.create(
+        model=MODEL,
+        messages=history,
+        temperature=temperature,
+        stream=True,
+        stream_options={"include_usage": True},
+        extra_body={"thinking": {"type": "disabled"}},
+    )
+
+    full_text = ""
+    usage = None
+
+    for chunk in stream:
+        if chunk.usage is not None:
+            usage = chunk.usage
+        if not chunk.choices:
+            continue
+        delta = chunk.choices[0].delta
+        if delta is not None and delta.content:
+            full_text += delta.content
+            yield delta.content
+
+    STREAM_TEXT = full_text
+    STREAM_USAGE = usage
 
 
 def main():
@@ -82,16 +117,18 @@ def main():
         # ② 检查要不要裁剪
         history = trim(history)
 
-        # ③ 把整个 history 发出去 —— 模型能"记得"，全靠这一步
-        message = common.chat(history)
+        # ③ 把整个 history 流式发出去，边收边打印 —— 模型能"记得"，全靠这一步
+        print("AI > ", end="", flush=True)
+        for piece in stream_text(history):
+            print(piece, end="", flush=True)
+        print()
 
-        # ④ 把模型的回答也追加进历史，下一轮它才"记得"自己说过什么
-        history.append({"role": "assistant", "content": message.content or ""})
+        # ④ 把模型的完整回答追加进历史，下一轮它才"记得"自己说过什么
+        history.append({"role": "assistant", "content": STREAM_TEXT})
 
-        if common.LAST_USAGE:
-            total_cost += common.cost_of(common.LAST_USAGE)
+        if STREAM_USAGE:
+            total_cost += common.cost_of(STREAM_USAGE)
 
-        print(f"AI > {message.content}")
         print(
             f"    [状态] 第 {turn} 轮 · 历史 {len(history)} 条 · "
             f"约 {estimate_tokens(history)} token · 累计 ¥{total_cost:.4f}"
