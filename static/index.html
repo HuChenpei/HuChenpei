@@ -2,93 +2,156 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>Day 5 · 流式对话</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 6 · 最小聊天界面</title>
 <style>
   * { box-sizing: border-box; }
   body {
     font-family: "Microsoft YaHei", system-ui, sans-serif;
-    background: #f5f7fa; margin: 0; padding: 24px;
+    background: #f0f3f8; margin: 0; padding: 20px;
     display: flex; justify-content: center;
   }
-  .box { width: 100%; max-width: 760px; }
-  h1 { font-size: 20px; color: #1f3864; margin: 0 0 4px; }
-  .sub { color: #888; font-size: 13px; margin-bottom: 16px; }
+  .box { width: 100%; max-width: 780px; display: flex; flex-direction: column; height: calc(100vh - 40px); }
+  header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+  h1 { font-size: 18px; color: #1f3864; margin: 0; }
+  .sub { color: #8a93a3; font-size: 12px; }
   #log {
-    background: #fff; border: 1px solid #dde3ec; border-radius: 10px;
-    height: 420px; overflow-y: auto; padding: 16px; margin-bottom: 12px;
+    flex: 1; overflow-y: auto; background: #fff; border: 1px solid #dde3ec;
+    border-radius: 12px; padding: 18px; margin-bottom: 12px;
   }
-  .msg { margin-bottom: 12px; line-height: 1.7; white-space: pre-wrap; }
-  .you { color: #2e5c8a; font-weight: 600; }
-  .ai  { color: #262626; }
-  .meta { color: #999; font-size: 12px; margin-top: 4px; }
-  .row { display: flex; gap: 8px; }
-  #q {
-    flex: 1; padding: 12px 14px; border: 1px solid #dde3ec;
-    border-radius: 8px; font-size: 14px; font-family: inherit;
-  }
-  #q:focus { outline: 2px solid #2e5c8a33; border-color: #2e5c8a; }
-  button {
-    padding: 12px 22px; background: #1f3864; color: #fff; border: 0;
-    border-radius: 8px; font-size: 14px; cursor: pointer; font-family: inherit;
-  }
-  button:disabled { background: #9aa8bd; cursor: not-allowed; }
-  .cursor::after { content: "▍"; animation: blink 1s infinite; color: #2e5c8a; }
+  .msg { margin-bottom: 18px; }
+  .who { font-size: 12px; font-weight: 700; margin-bottom: 4px; }
+  .who.you { color: #2e5c8a; }
+  .who.ai  { color: #6b7a90; }
+  .body { line-height: 1.75; white-space: pre-wrap; word-break: break-word; }
+  .meta { color: #9aa5b5; font-size: 11px; margin-top: 6px; }
+  .err { color: #b02a2a; background: #fdf0f0; border-left: 3px solid #b02a2a;
+         padding: 8px 12px; border-radius: 4px; font-size: 13px; line-height: 1.6; }
+  .cursor::after { content: "▍"; color: #2e5c8a; animation: blink 1s infinite; }
   @keyframes blink { 50% { opacity: 0; } }
+  .row { display: flex; gap: 8px; }
+  textarea {
+    flex: 1; resize: none; height: 54px; padding: 12px 14px;
+    border: 1px solid #dde3ec; border-radius: 10px; font-size: 14px;
+    font-family: inherit; line-height: 1.5;
+  }
+  textarea:focus { outline: 2px solid #2e5c8a33; border-color: #2e5c8a; }
+  button {
+    padding: 0 20px; border: 0; border-radius: 10px; font-size: 14px;
+    cursor: pointer; font-family: inherit; white-space: nowrap;
+  }
+  #send { background: #1f3864; color: #fff; }
+  #send:disabled { background: #a8b3c5; cursor: not-allowed; }
+  #stop { background: #b02a2a; color: #fff; }
+  .bar { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+  .link { color: #8a93a3; font-size: 12px; cursor: pointer; text-decoration: underline; }
 </style>
 </head>
 <body>
 <div class="box">
-  <h1>Day 5 · 流式对话</h1>
-  <div class="sub">这个页面只做一件事：把服务器推过来的 SSE 一段段贴到屏幕上</div>
+  <header>
+    <h1>Day 6 · 最小聊天界面</h1>
+    <span class="sub">原生 JS · 流式渲染 · 可中断 · 有报错处理</span>
+  </header>
 
   <div id="log"></div>
 
   <div class="row">
-    <input id="q" placeholder="输入问题，回车发送（试试：用 200 字介绍杭州）" autocomplete="off">
+    <textarea id="q" placeholder="输入问题，回车发送，Shift+Enter 换行"></textarea>
     <button id="send">发送</button>
+    <button id="stop" hidden>停止</button>
+  </div>
+
+  <div class="bar">
+    <span class="link" id="clear">清空对话</span>
+    <span class="sub" id="hint"></span>
   </div>
 </div>
 
 <script>
 const log = document.getElementById('log');
 const q = document.getElementById('q');
-const btn = document.getElementById('send');
+const btnSend = document.getElementById('send');
+const btnStop = document.getElementById('stop');
+const hint = document.getElementById('hint');
 
-function add(role, text) {
-  const d = document.createElement('div');
-  d.className = 'msg';
-  const tag = document.createElement('span');
-  tag.className = role === 'you' ? 'you' : 'ai';
-  tag.textContent = role === 'you' ? '你：' : 'AI：';
-  d.appendChild(tag);
-  const span = document.createElement('span');
-  span.textContent = text;
-  d.appendChild(span);
-  log.appendChild(d);
-  log.scrollTop = log.scrollHeight;
-  return span;
+// ============================================================
+// ① 状态：history 由前端维护
+//
+// 服务器不记得任何东西（Day 2 讲过）。所谓"多轮对话"，
+// 就是前端每次把完整历史一起发上去。
+// ============================================================
+let history = [];        // [{role:'user'|'assistant', content:'...'}, ...]
+let controller = null;   // 当前请求的 AbortController
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
 }
 
+function addMsg(role, text) {
+  const wrap = el('div', 'msg');
+  wrap.appendChild(el('div', 'who ' + (role === 'you' ? 'you' : 'ai'),
+                      role === 'you' ? '你' : 'AI'));
+  const body = el('div', 'body', text || '');
+  wrap.appendChild(body);
+  log.appendChild(wrap);
+  log.scrollTop = log.scrollHeight;
+  return wrap;
+}
+
+function addError(wrap, text) {
+  wrap.appendChild(el('div', 'err', text));
+  log.scrollTop = log.scrollHeight;
+}
+
+// ============================================================
+// ② 发送：fetch + ReadableStream 逐块读
+// ============================================================
 async function send() {
   const text = q.value.trim();
-  if (!text) return;
+  if (!text || controller) return;
+
   q.value = '';
-  btn.disabled = true;
+  btnSend.disabled = true;
+  btnStop.hidden = false;
+  hint.textContent = '生成中…（可以点停止）';
 
-  add('you', text);
-  const aiSpan = add('ai', '');
-  aiSpan.classList.add('cursor');
+  addMsg('you', text);
+  const aiWrap = addMsg('ai', '');
+  const aiBody = aiWrap.querySelector('.body');
+  aiBody.classList.add('cursor');
 
+  // 本地先记下这句用户输入；万一失败会回滚
+  history.push({ role: 'user', content: text });
+
+  controller = new AbortController();
   const t0 = performance.now();
   let firstAt = null;
+  let acc = '';
 
   try {
-    // 关键：用 fetch + ReadableStream 逐块读，而不是 EventSource（EventSource 只能 GET）
     const resp = await fetch('/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text })
+      // 注意：这里把完整历史一起发上去（不含刚 push 的这句）
+      body: JSON.stringify({ message: text, history: history.slice(0, -1) }),
+      signal: controller.signal,     // ← 中断靠这个
     });
+
+    // ★ 关键：先看 HTTP 状态。
+    // 出错时服务器返回的是 JSON 错误体，不是 SSE 流。
+    // 不检查 resp.ok 就去读 body，会得到一句 "Internal Server Error" 而不是人话。
+    if (!resp.ok) {
+      let detail = `HTTP ${resp.status}`;
+      try {
+        const j = await resp.json();
+        if (j.detail) detail = `${resp.status}：${j.detail}`;
+      } catch (_) { /* 不是 JSON 就算了 */ }
+      throw new Error(detail);
+    }
 
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
@@ -100,43 +163,99 @@ async function send() {
 
       buffer += decoder.decode(value, { stream: true });
 
-      // SSE 用两个换行分隔事件
+      // SSE 用两个换行分隔事件。
+      // buffer 里最后一段可能是"半个事件"，要留到下一轮。
       const parts = buffer.split('\n\n');
-      buffer = parts.pop();   // 最后一段可能不完整，留着
+      buffer = parts.pop();
 
       for (const part of parts) {
         if (!part.startsWith('data: ')) continue;
         const payload = part.slice(6);
-
         if (payload === '[DONE]') continue;
 
-        const obj = JSON.parse(payload);
+        let obj;
+        try { obj = JSON.parse(payload); }
+        catch (_) { continue; }      // 坏包跳过，别让整个页面崩
+
+        if (obj.error) throw new Error(obj.error);
+
         if (obj.text) {
           if (firstAt === null) firstAt = performance.now() - t0;
-          aiSpan.textContent += obj.text;
+          acc += obj.text;
+          aiBody.textContent = acc;
           log.scrollTop = log.scrollHeight;
         }
         if (obj.done) {
-          aiSpan.classList.remove('cursor');
           const total = ((performance.now() - t0) / 1000).toFixed(2);
-          const meta = document.createElement('div');
-          meta.className = 'meta';
-          meta.textContent = `首字 ${(firstAt / 1000).toFixed(2)}s · 总 ${total}s · ${obj.chars} 字`;
-          aiSpan.parentElement.appendChild(meta);
+          aiWrap.appendChild(el('div', 'meta',
+            `首字 ${(firstAt / 1000).toFixed(2)}s · 总 ${total}s · ${obj.chars} 字`));
         }
       }
     }
+
+    aiBody.classList.remove('cursor');
+
+    // 成功：把这轮回答记进历史
+    if (acc) history.push({ role: 'assistant', content: acc });
+    else history.pop();   // 一个字都没生成，把刚才那句也撤掉
+
   } catch (e) {
-    aiSpan.textContent = '出错了：' + e.message;
-    aiSpan.classList.remove('cursor');
+    aiBody.classList.remove('cursor');
+
+    // ③ 中断：不是错误，是用户主动停的
+    if (e.name === 'AbortError') {
+      aiWrap.appendChild(el('div', 'meta', '（你点了停止）'));
+      // 已经生成的部分保留进历史，下一轮它还记得自己说过什么
+      if (acc) history.push({ role: 'assistant', content: acc });
+      else history.pop();
+    } else {
+      // ④ 真错误：分三类讲清楚
+      let msg = e.message || String(e);
+      if (e instanceof TypeError && /fetch|network|failed/i.test(msg)) {
+        msg = '连不上服务器。检查终端里 uvicorn 还在不在跑、端口是不是 8000。';
+      }
+      addError(aiWrap, '出错了：' + msg);
+      history.pop();        // 回滚用户那句，避免污染后续上下文
+    }
+
   } finally {
-    btn.disabled = false;
+    controller = null;
+    btnSend.disabled = false;
+    btnStop.hidden = true;
+    hint.textContent = '';
     q.focus();
   }
 }
 
-btn.addEventListener('click', send);
-q.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+// ============================================================
+// ③ 中断
+//
+// AbortController 是浏览器原生的"取消一个 fetch"的机制。
+// abort() 之后 fetch 抛 AbortError，**同时连接被关闭**。
+// 服务端那边的 request.is_disconnected() 会变 true，于是停止生成 ——
+// 这样才不会用户走了、模型还在烧钱。
+// ============================================================
+function stop() {
+  if (controller) controller.abort();
+}
+
+btnSend.addEventListener('click', send);
+btnStop.addEventListener('click', stop);
+
+q.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    send();
+  }
+});
+
+document.getElementById('clear').addEventListener('click', () => {
+  if (controller) controller.abort();
+  history = [];
+  log.innerHTML = '';
+  hint.textContent = '';
+  q.focus();
+});
 </script>
 </body>
 </html>

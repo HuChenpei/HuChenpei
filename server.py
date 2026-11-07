@@ -19,6 +19,7 @@
 import json
 import os
 import time
+from typing import Literal
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -90,11 +91,31 @@ async def get_config(cfg: dict = Depends(get_model_config)):
     return cfg
 
 
+class Turn(BaseModel):
+    """一轮历史对话。用 Literal 限死角色，防止前端传进奇怪的 role。"""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(..., max_length=4000)
+
+
 class ChatRequest(BaseModel):
     """请求体的形状。Pydantic 会自动校验——这就是 Day 4 的知识。"""
 
     message: str = Field(..., min_length=1, max_length=2000, description="用户说的话")
+    history: list[Turn] = Field(default_factory=list, description="之前的历史对话")
     temperature: float = Field(0.3, ge=0, le=2, description="0~2 之间")
+
+
+def build_messages(req: "ChatRequest", system_prompt: str):
+    """把 system + 历史 + 本次提问拼成 messages。
+
+    注意：历史是**前端传上来的**。服务器不保存任何会话状态。
+    这就是「无状态服务」——所有上下文由客户端带着走。
+    """
+    msgs = [{"role": "system", "content": system_prompt}]
+    msgs.extend({"role": t.role, "content": t.content} for t in req.history)
+    msgs.append({"role": "user", "content": req.message})
+    return msgs
 
 
 @app.post("/chat")
@@ -108,10 +129,7 @@ async def chat(req: ChatRequest, cfg: dict = Depends(get_model_config)):
     try:
         resp = await aclient.chat.completions.create(
             model=cfg["model"],
-            messages=[
-                {"role": "system", "content": "你是一个简洁的助手，回答不超过 80 字。"},
-                {"role": "user", "content": req.message},
-            ],
+            messages=build_messages(req, "你是一个简洁的助手，回答不超过 80 字。"),
             temperature=req.temperature,
             extra_body={"thinking": {"type": "disabled"}},
         )
@@ -142,10 +160,7 @@ async def chat_stream(req: ChatRequest, request: Request, cfg: dict = Depends(ge
     async def event_generator():
         stream = await aclient.chat.completions.create(
             model=cfg["model"],
-            messages=[
-                {"role": "system", "content": "你是一个简洁的助手，回答不超过 150 字。"},
-                {"role": "user", "content": req.message},
-            ],
+            messages=build_messages(req, "你是一个简洁的助手，回答不超过 150 字。"),
             temperature=req.temperature,
             stream=True,
             extra_body={"thinking": {"type": "disabled"}},
