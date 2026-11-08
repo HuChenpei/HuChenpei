@@ -53,7 +53,8 @@ class Candidate(BaseModel):
     name: str
     years_of_experience: int
     skills: list[str]
-    city: CITY
+    city: CITY | Literal[""] = ""
+    city_raw: str = ""
     open_to_remote: bool
 
 
@@ -204,7 +205,9 @@ def extract_with_retry(text, model_cls, max_retry=2, verbose=True):
             "content": (
                 "你是信息抽取器。只输出 JSON，不要任何解释。\n"
                 f"字段：{list(model_cls.model_fields)}\n"
-                f"其中 city 只能是：{' / '.join(CITY.__args__)}"
+                f"其中 city 只能是：{' / '.join(CITY.__args__)}\n"
+                "city_raw 填原文里的城市原名，照抄不要改；"
+                "city 从枚举里选最接近的一个，没有匹配就填空字符串。"
             ),
         },
         {"role": "user", "content": text},
@@ -276,18 +279,17 @@ def exp3_pydantic_retry():
   · 第一次几乎一定失败：原文是「杭州」，枚举里没有 → 校验报错
   · 把报错原文回填后，模型会自己改 —— 但注意它改成了什么
 
-  ⚠️ 这里有个很重要的坑，也是这个实验最值钱的地方：
-     原文说「在杭州」，模型第二次给了「上海」。
-     它不是在推理，它是**被枚举逼着瞎选一个**。
+  ⚠️ 这个实验最值钱的地方（改造前后对比）：
+     改造前：city 是必填枚举 → 模型被逼着选一个「上海」。
+             它不是在推理，是被枚举逼着瞎选。真实的杭州丢了，
+             换来一个「合法但错误」的值 —— 比报错更危险，因为下游会当真。
 
-     强制枚举 + 重试 = 模型被迫编造。
-     真实的杭州丢了，换来一个「合法但错误」的值 —— 这比报错更危险，
-     因为下游会当真。
+     改造后：city 允许留空 + city_raw 存原值 → 模型输出
+             city=""、city_raw="杭州"。
+             真实信息保住了，没有编造；枚举只做「能映射时映射」这一件事。
 
-     正确做法是给 schema 留出口：
-       city: str = ""            # 不限制
-       或 city: Literal[..., "其他"]
-       或加一个 city_raw: str 保存原值
+  · 这就是 schema 设计里的「留出口」：
+       能映射就映射，不能映射就存原值，永远不要逼模型二选一。
 
   · 所以「校验通过」不等于「抽取正确」。校验只管格式，不管事实。
   · 这就是为什么 RAG 要做引用溯源 —— 让每个结论都能回到原文。

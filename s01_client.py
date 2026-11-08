@@ -21,6 +21,7 @@ import re
 
 from pydantic import BaseModel, ValidationError
 
+import common
 from common import MODEL, chat, stream_chat, text_of
 
 
@@ -56,26 +57,58 @@ class Resume(BaseModel):
 
 SAMPLE = "我叫李雷，做了三年后端，主要写 Python 和 Go，接触过 Kafka 和 Redis。"
 
+SYSTEM_PROMPT = (
+    "你是信息抽取器。只输出 JSON，不要解释，不要 markdown 围栏。\n"
+    "字段：name(string)、years_of_experience(int)、skills(string 数组)。"
+)
 
-def extract(text: str) -> Resume:
-    """把一段自由文本抽成结构化对象。
 
-    TODO(必须) 现在的写法有两个洞，你必须补上：
-      1. 模型可能返回 ```json ... ``` 包着，正则要能剥掉
-      2. 校验失败时没有重试——把错误信息回填给模型，让它自己改，
-         最多重试 2 次。这是「结构化输出」在工程上的标准做法。
-    """
-    prompt = (
-        "从下面的文本中抽取信息，只输出 JSON，不要任何解释和 markdown 标记。\n"
-        '字段：name(string), years_of_experience(int), skills(string 数组)\n'
-        f"文本：{text}"
-    )
-    raw = text_of(chat([{"role": "user", "content": prompt}], temperature=0))
+def parse_json_loose(raw: str) -> dict:
+    """剥掉 ```json 围栏和前后废话，只解析最外层那个对象。"""
+    text = raw.strip()
 
-    # TODO(必须) 改成更稳的 JSON 提取
-    cleaned = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.MULTILINE).strip()
-    data = json.loads(cleaned)
-    return Resume(**data)
+    fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
+    if fence:
+        text = fence.group(1).strip()
+
+    start, end = text.find("{"), text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        text = text[start : end + 1]
+
+    return json.loads(text)
+
+
+def extract(text: str, max_retry: int = 2) -> Resume:
+    """抽取 + 校验 + 失败回填重试，最多重试 max_retry 次。"""
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": text},
+    ]
+
+    for attempt in range(max_retry + 1):
+        raw = text_of(chat(messages, temperature=0))
+
+        try:
+            return Resume(**parse_json_loose(raw))
+        except (json.JSONDecodeError, ValidationError) as e:
+            detail = str(e).split("\n")[1] if "\n" in str(e) else str(e)
+            print(f"    [第 {attempt + 1} 次] {type(e).__name__}：{detail}")
+
+            if attempt == max_retry:
+                break
+
+            messages.append({"role": "assistant", "content": raw})
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        f"上一轮输出不符合要求：{detail}\n"
+                        "请只输出修正后的 JSON，不要解释。"
+                    ),
+                }
+            )
+
+    raise RuntimeError(f"重试 {max_retry} 次仍未通过校验")
 
 
 def step3_structured():
@@ -83,20 +116,28 @@ def step3_structured():
     try:
         obj = extract(SAMPLE)
         print(obj.model_dump_json(indent=2))
-    except (json.JSONDecodeError, ValidationError) as e:
-        print(f"解析失败（这就是你要修的地方）：{type(e).__name__}: {e}")
+    except RuntimeError as e:
+        print(f"抽取失败：{e}")
     print()
 
 
 # ---------------------------------------------------------------- 4. 成本
 def step4_cost():
-    """TODO(必须) 在 common.chat 里把 resp.usage 返回出来，
-    或者在这里自己再调一次拿到 usage，算出这次调用花了多少钱。
+    print("【4. 成本】")
+    chat([{"role": "user", "content": "用一句话解释 token 是什么。"}], temperature=0)
 
-    面试常问：「你这个系统一次任务多少钱？」答不上来就是没做过。
-    """
-    print("【4. 成本】现在 common.chat 只打印了 token，没有算钱。")
-    print("    任务：把 usage 传出来，按单价算出金额，打印成「本次 ¥0.0042」。")
+    usage = common.LAST_USAGE
+    if not usage:
+        print("    没拿到 usage")
+        return
+
+    cost_in = usage.prompt_tokens / 1000 * common.PRICE_IN
+    cost_out = usage.completion_tokens / 1000 * common.PRICE_OUT
+    print(
+        f"    输入 {usage.prompt_tokens} tok（¥{cost_in:.4f}）· "
+        f"输出 {usage.completion_tokens} tok（¥{cost_out:.4f}）· "
+        f"本次 ¥{cost_in + cost_out:.4f}"
+    )
     print()
 
 

@@ -158,28 +158,38 @@ async def chat_stream(req: ChatRequest, request: Request, cfg: dict = Depends(ge
     """
 
     async def event_generator():
-        stream = await aclient.chat.completions.create(
-            model=cfg["model"],
-            messages=build_messages(req, "你是一个简洁的助手，回答不超过 150 字。"),
-            temperature=req.temperature,
-            stream=True,
-            extra_body={"thinking": {"type": "disabled"}},
-        )
-
         full = []
-        async for chunk in stream:
-            # ★ 关键：用户关掉页面时，立刻停止，不要继续烧钱
-            if await request.is_disconnected():
-                print("  [断开] 客户端已离开，停止生成")
-                break
+        aborted = False
+        try:
+            stream = await aclient.chat.completions.create(
+                model=cfg["model"],
+                messages=build_messages(req, "你是一个简洁的助手，回答不超过 150 字。"),
+                temperature=req.temperature,
+                stream=True,
+                extra_body={"thinking": {"type": "disabled"}},
+            )
 
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta
-            if delta.content:
-                full.append(delta.content)
-                # SSE 格式：data: <一行内容>\n\n（两个换行才是一个完整事件）
-                yield f"data: {json.dumps({'text': delta.content}, ensure_ascii=False)}\n\n"
+            async for chunk in stream:
+                # ★ 关键：用户关掉页面时，立刻停止，不要继续烧钱
+                if await request.is_disconnected():
+                    aborted = True
+                    break
+
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                if delta.content:
+                    full.append(delta.content)
+                    # SSE 格式：data: <一行内容>\n\n（两个换行才是一个完整事件）
+                    yield f"data: {json.dumps({'text': delta.content}, ensure_ascii=False)}\n\n"
+        except Exception as e:  # noqa: BLE001
+            # 生成中途失败：必须发一条 error 事件，前端才知道「为什么断了」
+            yield f"data: {json.dumps({'error': f'上游模型调用失败：{type(e).__name__}'}, ensure_ascii=False)}\n\n"
+            return
+
+        if aborted:
+            print("  [断开] 客户端已离开，停止生成")
+            return
 
         # 结束时把用量一起发过去（前端可以显示花了多少）
         yield f"data: {json.dumps({'done': True, 'chars': len(''.join(full))}, ensure_ascii=False)}\n\n"

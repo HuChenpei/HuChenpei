@@ -17,7 +17,7 @@ pydantic>=2.5.0
 # ---- 第七阶段（MCP）需要 ----
 # mcp>=1.0.0
 
-# ---- 想加 Web 界面时 ----
-# fastapi>=0.110.0
-# uvicorn>=0.29.0
+# ---- Web 界面（Day 5 起已用上）----
+fastapi>=0.110.0
+uvicorn>=0.29.0
 # streamlit>=1.32.0
