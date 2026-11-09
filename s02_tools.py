@@ -168,6 +168,7 @@ def run_agent(question: str, max_steps: int = 6) -> str:
 
     for step in range(1, max_steps + 1):
         print(f"\n--- 第 {step} 轮 ---")
+        print(json.dumps(messages, ensure_ascii=False, indent=2))
         msg = chat(messages, tools=TOOLS)
 
         # 情况 A：模型给出最终答案，循环结束
@@ -241,3 +242,7 @@ if __name__ == "__main__":
     print("  2. 为什么 tool 消息一定要带 tool_call_id？")
     print("  3. 把 execute_tool 里的 try/except 去掉，再跑一次，观察会发生什么。")
     print("=" * 62)
+
+
+
+#over
