@@ -51,6 +51,20 @@ LLM_MODEL=deepseek-flash
 .venv\Scripts\python.exe -m uvicorn server:app --reload --port 8000
 
 # 停服务：在那个终端按 Ctrl+C（--reload 模式可能要按两次）
+
+# ---- W2 ----
+
+# 手写工具调用循环（3 个用例 + 模糊工具实验）
+.venv\Scripts\python.exe agent_loop.py
+
+# 三份 prompt 模板 + 三种校验器
+.venv\Scripts\python.exe prompts\run_prompts.py
+
+# 造演示数据库（只需跑一次；demo.db 不进仓库）
+.venv\Scripts\python.exe make_demo_db.py
+
+# 上下文成本六个实验（~10 次调用，低谷价几分钱）
+.venv\Scripts\python.exe long_chat.py
 ```
 
 ---
@@ -77,11 +91,26 @@ LLM_MODEL=deepseek-flash
 | `json_lab.py` | JSON mode、Pydantic 校验、失败重试、schema 约束 |
 | `server.py` + `static/index.html` | FastAPI 服务 + 网页聊天界面 |
 
-### W2 起（待做）
+### W2 · Function Calling（11-09 → 11-26）
+
+| 文件 | 练什么 |
+|---|---|
+| `s02_tools.py` | 第一版手写循环（带 2 个 TODO，留作对照） |
+| `agent_loop.py` | 完整版：三个工具 + 并发 + 批次超时 + 防死循环 + 参数校验 |
+| `agent_loop_v2.py` | 早期另一版实现，**参考用，非主线**（见文末说明） |
+| `prompts/` | 三份可执行 prompt 契约（抽取 / 分类 / 生成）+ 三种校验器 |
+| `tools_real.py` | 三个真工具：DeepSeek 搜索 / 安全计算 / SQLite 只读查询 |
+| `make_demo_db.py` | 造 `data/demo.db`（8 学生 / 6 课 / 31 条成绩） |
+| `context.py` | 上下文计量与裁剪：滑窗 / 摘要 / 工具调用配对校验 |
+| `long_chat.py` | 六个实验：估算器校准、O(n²)、三种裁法、延迟、缓存、算账 |
+
+`server.py` 在这周加了一个 `/chat/agent` 接口：带工具的流式对话，
+前端多一个「用工具」开关和工具调用轨迹。
+
+### W3 起（待做）
 
 | 文件 | 对应周 |
 |---|---|
-| `s02_tools.py` | W2 · 手写 function calling 循环 |
 | `s03_rag.py` | W3–W4 · RAG 检索 |
 | `s04_eval.py` | W4 · 评测与消融实验 |
 | `s05_react.py` | W5 · 手写 ReAct |
@@ -169,6 +198,22 @@ Day 7 把前几天的欠账统一补掉：
 > 还没做（留到 W2）：`/chat/stream` 在上游异常时没有单独发 `error` 事件，
 > 前端只能靠连接中断来判断。补法是在 `event_generator` 里包一层 `try/except`，
 > 异常时 `yield data: {"error": "..."}`。
+
+---
+
+## 附：三个"参考实现"，别当成自己的成果
+
+仓库里有几个文件和主线不是一条线，面试前别自己搞混：
+
+| 文件 | 是什么 | 怎么处理 |
+|---|---|---|
+| `_archive_agent_loop_v0.py` | 第一版手写循环的备份 | 只读参考；diff 用 |
+| `_archive_agent_loop_v1.py` | Day 9 版本的备份 | 同上 |
+| `agent_loop_v2.py` | 早期另一版（带 timeout/并发/防重复），**不是主线** | 只读参考；主线是 `agent_loop.py` |
+| `s02_tools.py` | 计划表原本的骨架，带 2 个 TODO | 保留作对照，TODO 内容已在 `agent_loop.py` 实现 |
+
+判断标准很简单：**能不能不看代码，把 `agent_loop.py:394` 那 12 行重写出来。**
+能，这些备份就是学习痕迹；不能，它们就是别人的代码。
 
 ---
 
