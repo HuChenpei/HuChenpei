@@ -223,6 +223,14 @@ async function send() {
           continue;
         }
 
+        if (obj.trimmed) {
+          const t = obj.trimmed;
+          aiWrap.appendChild(el('div', 'tool',
+            `✂ 上下文超预算：${t.before_tokens} → ${t.after_tokens} tokens，裁掉 ${t.dropped_messages} 条旧消息`));
+          log.scrollTop = log.scrollHeight;
+          continue;
+        }
+
         if (obj.text) {
           if (firstAt === null) firstAt = performance.now() - t0;
           acc += obj.text;

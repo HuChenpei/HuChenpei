@@ -30,6 +30,7 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
 from tools_real import TOOLS, execute_tool
+from context import count_tokens, trim_window
 
 load_dotenv()
 
@@ -227,6 +228,10 @@ AGENT_SYSTEM = (
 
 MAX_STEPS = 5
 TOOL_TIMEOUT = 25.0
+# 上下文预算（估算 token）。超过就滑窗裁剪。
+# 注意：deepseek-flash 的上下文有 1M，这个数字不是为了"塞得下"，
+# 而是为了控制每轮重发带来的费用和延迟 —— 见 long_chat.py 实验 1、4。
+MAX_CONTEXT_TOKENS = 6000
 
 
 def sse(obj: dict) -> str:
@@ -324,6 +329,18 @@ async def chat_agent(req: ChatRequest, request: Request, cfg: dict = Depends(get
 
     async def event_generator():
         messages = build_messages(req, AGENT_SYSTEM)
+
+        # Day 13：进模型之前先量一下，超预算就滑窗
+        before = count_tokens(messages)
+        if before > MAX_CONTEXT_TOKENS:
+            messages, dropped = trim_window(messages, MAX_CONTEXT_TOKENS)
+            yield sse({
+                "trimmed": {
+                    "before_tokens": before,
+                    "after_tokens": count_tokens(messages),
+                    "dropped_messages": len(dropped),
+                }
+            })
 
         try:
             for step in range(1, MAX_STEPS + 1):
