@@ -16,6 +16,7 @@
     ④ 流式响应：StreamingResponse + async generator
 """
 
+import asyncio
 import json
 import os
 import time
@@ -27,6 +28,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
+
+from tools_real import TOOLS, execute_tool
 
 load_dotenv()
 
@@ -202,6 +205,194 @@ async def chat_stream(req: ChatRequest, request: Request, cfg: dict = Depends(ge
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",  # 让 Nginx 别缓冲，否则流式会被攒成一坨
         },
+    )
+
+
+# =====================================================================
+# Day 12：把 3 个真实工具接进 chatbot
+#
+# 和 agent_loop.py 的手写循环是同一个东西，只是搬到了 async 环境里：
+#   · 工具是**同步阻塞**的（网络 / SQLite），必须 asyncio.to_thread 丢到线程里，
+#     否则一次搜索会把整个 FastAPI 的事件循环卡住，所有用户的请求一起排队。
+#   · 多个 tool_calls 用 asyncio.gather 并发，等价于 Day 10 的线程池。
+#   · 流式下 tool_calls 是**分片**到达的，必须按 index 归并、把 arguments 拼起来。
+# =====================================================================
+AGENT_SYSTEM = (
+    "你是一个会用工具的助手。"
+    "涉及实时信息、精确计算、或本地数据库里的数据时，必须先调用工具；"
+    "不要凭记忆编造事实、数字或链接。"
+    "工具返回 error 时，读 hint 后换参数或换工具；确实拿不到就直接说明。"
+    "引用搜索结果时，把来源链接一并给出。"
+)
+
+MAX_STEPS = 5
+TOOL_TIMEOUT = 25.0
+
+
+def sse(obj: dict) -> str:
+    """SSE 的一帧：data: <json>\\n\\n（两个换行才算一个完整事件）"""
+    return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
+
+
+def parse_tool_args(raw: str):
+    try:
+        data = json.loads(raw or "{}")
+    except json.JSONDecodeError as e:
+        return {}, f"arguments 不是合法 JSON：{e}"
+    if not isinstance(data, dict):
+        return {}, f"arguments 必须是对象，实际是 {type(data).__name__}"
+    return data, None
+
+
+async def stream_turn(messages, model: str, temperature: float):
+    """跑一次模型调用：边流式吐正文，边把分片的 tool_calls 归并起来。
+
+    这是整个 Day 12 最绕的地方：
+    流式响应里 tool_calls 不是一次给全，而是很多个 delta 片段，
+    每片只带 index、或只带 name、或只带 arguments 的一小段字符串。
+    必须按 index 建槽位，把 arguments 逐片拼接，最后才能得到完整 JSON。
+    """
+    stream = await aclient.chat.completions.create(
+        model=model,
+        messages=messages,
+        temperature=temperature,
+        tools=TOOLS,
+        stream=True,
+        extra_body={"thinking": {"type": "disabled"}},
+    )
+
+    content_parts = []
+    slots = {}
+
+    async for chunk in stream:
+        if not chunk.choices:
+            continue
+        delta = chunk.choices[0].delta
+
+        if delta.content:
+            content_parts.append(delta.content)
+            yield ("text", delta.content)
+
+        for tc in delta.tool_calls or []:
+            slot = slots.setdefault(tc.index, {"id": "", "name": "", "arguments": ""})
+            if tc.id:
+                slot["id"] = tc.id
+            if tc.function and tc.function.name:
+                slot["name"] = tc.function.name
+            if tc.function and tc.function.arguments:
+                slot["arguments"] += tc.function.arguments
+
+    yield (
+        "final",
+        {
+            "content": "".join(content_parts),
+            "calls": [slots[i] for i in sorted(slots)],
+        },
+    )
+
+
+async def run_one_call(call: dict) -> dict:
+    """执行单个工具：同步函数丢线程 + 超时保护 + 异常兜底成结构化结果。"""
+    args, err = parse_tool_args(call["arguments"])
+    if err:
+        return {"_ms": 0, "result": {"error": err, "hint": "只输出合法 JSON 对象"}}
+
+    t0 = time.time()
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(execute_tool, call["name"], args),
+            timeout=TOOL_TIMEOUT,
+        )
+    except asyncio.TimeoutError:
+        result = {"error": f"TimeoutError: {call['name']} 超过 {TOOL_TIMEOUT:.0f}s 未返回"}
+    except Exception as e:  # noqa: BLE001
+        result = {"error": f"{type(e).__name__}: {e}"}
+
+    return {"_ms": int((time.time() - t0) * 1000), "result": result}
+
+
+@app.post("/chat/agent")
+async def chat_agent(req: ChatRequest, request: Request, cfg: dict = Depends(get_model_config)):
+    """带工具的对话。SSE 事件比 /chat/stream 多一种：
+
+        {"text": "..."}                                             ← 正文增量
+        {"tool": {"phase": "call",   "name": ..., "args": {...}}}    ← 要调工具了
+        {"tool": {"phase": "result", "name": ..., "ms": 812,
+                  "ok": true, "preview": "..."}}                    ← 工具返回了
+        {"done": true, "steps": 2, "chars": 120}                    ← 结束
+    """
+
+    async def event_generator():
+        messages = build_messages(req, AGENT_SYSTEM)
+
+        try:
+            for step in range(1, MAX_STEPS + 1):
+                final = None
+
+                async for kind, payload in stream_turn(messages, cfg["model"], req.temperature):
+                    if await request.is_disconnected():
+                        print("  [断开] 客户端已离开，停止生成")
+                        return
+                    if kind == "text":
+                        yield sse({"text": payload})
+                    else:
+                        final = payload
+
+                calls = final["calls"]
+
+                # 没有工具调用 → 模型自己答完了，收工
+                if not calls:
+                    yield sse({"done": True, "steps": step, "chars": len(final["content"])})
+                    return
+
+                # ① assistant 那条带 tool_calls 的消息必须先入账
+                messages.append({
+                    "role": "assistant",
+                    "content": final["content"] or "",
+                    "tool_calls": [
+                        {
+                            "id": c["id"],
+                            "type": "function",
+                            "function": {"name": c["name"], "arguments": c["arguments"]},
+                        }
+                        for c in calls
+                    ],
+                })
+
+                # ② 先把「我要调什么」推给前端（用户在等待时能看到进度）
+                for c in calls:
+                    args, _ = parse_tool_args(c["arguments"])
+                    yield sse({"tool": {"phase": "call", "name": c["name"], "args": args}})
+
+                # ③ 并发执行，等全部完成
+                done = await asyncio.gather(*(run_one_call(c) for c in calls))
+
+                # ④ 按原顺序回填，一条 tool 消息配一个 tool_call_id
+                for c, item in zip(calls, done):
+                    result = item["result"]
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": c["id"],
+                        "content": json.dumps(result, ensure_ascii=False)[:1500],
+                    })
+                    yield sse({
+                        "tool": {
+                            "phase": "result",
+                            "name": c["name"],
+                            "ms": item["_ms"],
+                            "ok": "error" not in result,
+                            "preview": json.dumps(result, ensure_ascii=False)[:160],
+                        }
+                    })
+
+            yield sse({"error": f"超过 {MAX_STEPS} 轮还没给出答案，已中断（可能是工具反复失败）"})
+        except Exception as e:  # noqa: BLE001
+            yield sse({"error": f"上游失败：{type(e).__name__}: {e}"})
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

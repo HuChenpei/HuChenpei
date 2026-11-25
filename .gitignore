@@ -27,3 +27,6 @@ pip3*.exe
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ===== 生成的产物（跑 make_demo_db.py 会重建，不进仓库）=====
+data/demo.db

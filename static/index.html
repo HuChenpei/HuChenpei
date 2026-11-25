@@ -45,6 +45,15 @@
   #stop { background: #b02a2a; color: #fff; }
   .bar { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
   .link { color: #8a93a3; font-size: 12px; cursor: pointer; text-decoration: underline; }
+  /* Day 12：工具调用轨迹 */
+  .tool { font-size: 12px; margin: 6px 0 0 0; padding: 6px 10px;
+          border-left: 3px solid #c9d4e4; background: #f7f9fc; border-radius: 4px;
+          color: #4a5568; font-family: Consolas, monospace; line-height: 1.6;
+          white-space: pre-wrap; word-break: break-all; }
+  .tool.err { border-left-color: #b02a2a; background: #fdf0f0; color: #8a2a2a; }
+  .tool .nm { font-weight: 700; }
+  .sw { font-size: 12px; color: #4a5568; display: inline-flex; align-items: center;
+        gap: 4px; cursor: pointer; user-select: none; }
 </style>
 </head>
 <body>
@@ -63,6 +72,7 @@
   </div>
 
   <div class="bar">
+    <label class="sw"><input type="checkbox" id="useTools" checked> 用工具（搜索 / 计算 / 查库）</label>
     <span class="link" id="clear">清空对话</span>
     <span class="sub" id="hint"></span>
   </div>
@@ -108,6 +118,30 @@ function addError(wrap, text) {
 }
 
 // ============================================================
+// Day 12：把工具调用画出来
+//
+// 带工具的接口会多推一种事件：
+//   {tool:{phase:'call',   name:'web_search', args:{...}}}
+//   {tool:{phase:'result', name:'web_search', ms:812, ok:true, preview:'...'}}
+// 不显示的话，用户看到的是「卡了 2 秒突然出答案」；显示了就变成「→ 搜索 ← 366ms」。
+// ============================================================
+function renderTool(wrap, t) {
+  const bad = t.phase === 'result' && !t.ok;
+  const line = el('div', 'tool' + (bad ? ' err' : ''));
+  if (t.phase === 'call') {
+    line.appendChild(el('span', 'nm', '→ ' + t.name));
+    // 用 textContent 而不是 innerHTML：参数里可能有用户输入，别让它被当成 HTML
+    line.appendChild(document.createTextNode(' ' + JSON.stringify(t.args)));
+  } else {
+    line.appendChild(el('span', 'nm', '← ' + t.name));
+    line.appendChild(document.createTextNode(
+      (bad ? ' 失败' : '') + ' · ' + t.ms + 'ms · ' + t.preview));
+  }
+  wrap.appendChild(line);
+  log.scrollTop = log.scrollHeight;
+}
+
+// ============================================================
 // ② 发送：fetch + ReadableStream 逐块读
 // ============================================================
 async function send() {
@@ -132,8 +166,13 @@ async function send() {
   let firstAt = null;
   let acc = '';
 
+  // Day 12：勾了「用工具」就走带工具的接口，否则还是原来那条纯聊天
+  const useTools = document.getElementById('useTools').checked;
+  const endpoint = useTools ? '/chat/agent' : '/chat/stream';
+  if (useTools) hint.textContent = '生成中…（会调用工具，可能多花几秒）';
+
   try {
-    const resp = await fetch('/chat/stream', {
+    const resp = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       // 注意：这里把完整历史一起发上去（不含刚 push 的这句）
@@ -178,6 +217,11 @@ async function send() {
         catch (_) { continue; }      // 坏包跳过，别让整个页面崩
 
         if (obj.error) throw new Error(obj.error);
+
+        if (obj.tool) {
+          renderTool(aiWrap, obj.tool);
+          continue;
+        }
 
         if (obj.text) {
           if (firstAt === null) firstAt = performance.now() - t0;
