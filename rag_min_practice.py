@@ -42,9 +42,10 @@ OVERLAP = 40       # 相邻块重叠字数
 # ================================================================
 def load_texts(limit=N_FILES):
     """返回 [(文件名, 正文), ...]，只取前 limit 个文件。"""
-    # TODO(你): 遍历 CORPUS 下的 *.txt，读 utf-8，取前 limit 个
-    #   提示：sorted(CORPUS.glob("*.txt"))[:limit]
-    raise NotImplementedError("步 1 还没写")
+    # sorted 不能省：glob 的顺序是文件系统给的，不稳定。
+    # 文件顺序一变，块的编号就全变了，第 5 步的下标对比必定失败。
+    files = sorted(CORPUS.glob("*.txt"))[:limit]
+    return [(p.stem, p.read_text(encoding="utf-8")) for p in files]
 
 
 # ================================================================
@@ -56,9 +57,13 @@ def load_texts(limit=N_FILES):
 # ================================================================
 def chunk(text, size=SIZE, overlap=OVERLAP):
     """返回 [块文本, ...]。空块要丢掉。"""
-    # TODO(你): 用 range(0, len(text), size-overlap) 滑动取窗口
-    #   注意：切片越界不会报错，但会产生很短的尾巴，用 .strip() 后判空丢掉
-    raise NotImplementedError("步 2 还没写")
+    step = size - overlap          # 180：每次往前挪 180 字，但取 200 字 → 相邻块重叠 40 字
+    out = []
+    for i in range(0, len(text), step):
+        piece = text[i : i + size].strip()
+        if piece:                  # 切片越界不报错，只会产生很短的尾巴，判空丢掉
+            out.append(piece)
+    return out
 
 
 # ================================================================
@@ -72,18 +77,26 @@ def chunk(text, size=SIZE, overlap=OVERLAP):
 #   为什么归一化：归一化后，余弦 = 点积（省一次除法，也方便比较）。
 # ================================================================
 def my_tokenize(text):
-    # TODO(你): 去空白、转小写，取所有长度为 2 的连续子串
-    #   例："滑窗裁剪" → ["滑窗", "窗裁", "裁剪"]
-    raise NotImplementedError("步 3a 还没写")
+    # 中文没有空格可切，用「相邻两个字」当 token：
+    #   "滑窗裁剪" → ["滑窗", "窗裁", "裁剪"]
+    # 先去掉所有空白并转小写，避免 "Tool_calls " 和 "tool_calls" 被当成两种东西。
+    t = re.sub(r"\s+", "", text.lower())
+    return [t[i : i + 2] for i in range(len(t) - 1)]
 
 
 def my_embed(text, dim=DIM):
     """返回长度 dim 的 list[float]，模长为 1。"""
-    # TODO(你):
-    #   vec = [0.0] * dim
-    #   for g in my_tokenize(text): vec[zlib.crc32(g.encode()) % dim] += 1.0
-    #   最后除以模长（math.sqrt(sum(x*x))），模长为 0 时直接返回 vec
-    raise NotImplementedError("步 3b 还没写")
+    vec = [0.0] * dim
+    # crc32 把 token 映射到 0~dim-1 的某个桶；同一个 token 永远落在同一个桶。
+    for g in my_tokenize(text):
+        vec[zlib.crc32(g.encode()) % dim] += 1.0
+
+    # 归一化：不做的话，长文本的向量模长更大，点积会被长度放大，
+    # 余弦就不再是"方向相似度"了（这就是第 5 步那个破坏性实验要看的）。
+    norm = math.sqrt(sum(x * x for x in vec))
+    if norm == 0:                  # 空文本会走到这里，别除零
+        return vec
+    return [x / norm for x in vec]
 
 
 # ================================================================
@@ -94,8 +107,10 @@ def my_embed(text, dim=DIM):
 #        没有归一化时必须写成 dot / (|a|*|b|)。
 # ================================================================
 def my_cosine(a, b):
-    # TODO(你): 一行，点积
-    raise NotImplementedError("步 4 还没写")
+    # 因为 my_embed 已经归一化，两个向量模长都是 1，
+    # 所以 cos = dot / (1*1) = dot，一行就够。
+    # 没归一化时应该是：dot / (sqrt(Σa²) * sqrt(Σb²))
+    return sum(x * y for x, y in zip(a, b))
 
 
 # ================================================================
@@ -107,11 +122,15 @@ def my_cosine(a, b):
 # ================================================================
 def search(query, chunk_list, k=3):
     """返回 [(分数, 块下标), ...] 降序，长度 k。"""
-    # TODO(你):
-    #   qv = my_embed(query)
-    #   对每个块算 my_cosine(qv, my_embed(块))，收集 (分数, 下标)
-    #   按分数降序排，取前 k
-    raise NotImplementedError("步 5 还没写")
+    qv = my_embed(query)
+
+    # 对每个块算一次相似度。这就是"暴力检索"（flat index）：
+    # 258 块循环毫无压力；到百万级才需要 ANN 索引，但算的还是这个东西。
+    scored = [(my_cosine(qv, my_embed(c)), i) for i, c in enumerate(chunk_list)]
+
+    # 元组 (分数, 下标) 排序：分数相同才比下标，天然按分数降序。
+    scored.sort(reverse=True)
+    return [(score, idx) for score, idx in scored[:k]]
 
 
 # ================================================================
