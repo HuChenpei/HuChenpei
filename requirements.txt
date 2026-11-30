@@ -8,7 +8,9 @@ pydantic>=2.5.0
 python-docx>=1.1.0
 pypdf>=4.0.0
 
-# numpy>=1.26.0
+# 向量化（Day 18）：numpy 存矩阵，fastembed 跑本地 ONNX 模型
+numpy>=1.26.0
+fastembed>=0.4.0
 # 真实向量库二选一，先用 Chroma 上手
 # chromadb>=0.4.22
 # pymilvus>=2.4.0

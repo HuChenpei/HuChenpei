@@ -124,16 +124,43 @@ def embed(text, dim=EMBED_DIM):
 
     缺点：没有语义，同义词匹配不上。
     优点：零成本、确定性、能立刻验证整条链路。
-    TODO(加餐) 换成真 embedding：
-        from sentence_transformers import SentenceTransformer
-        _m = SentenceTransformer("BAAI/bge-m3")
-        def embed(text, dim=None): return _m.encode(text, normalize_embeddings=True).tolist()
+
+    Day 18 起：接上了 encoder.py 的接口。
+        默认仍是哈希（EMBED_BACKEND=hash），保证历史数字可复现；
+        想换真模型：
+            $env:EMBED_BACKEND="fastembed"     # 本地 bge-small-zh
+            $env:EMBED_BACKEND="api"           # OpenAI 兼容接口
+        换完重跑 check_questions.py --compare 就知道提升多少。
     """
+    enc = _get_encoder()
+    if enc is not None:
+        return enc.encode_one(text)
+
     vec = [0.0] * dim
     for g in tokenize(text):
         vec[zlib.crc32(g.encode()) % dim] += 1.0
     norm = math.sqrt(sum(x * x for x in vec)) or 1.0
     return [x / norm for x in vec]
+
+
+_ENCODER = None
+
+
+def _get_encoder():
+    """惰性加载编码器。默认 hash；加载失败时静默退回 hash，不让整条链路崩。"""
+    global _ENCODER
+    if _ENCODER is None:
+        backend = os.getenv("EMBED_BACKEND", "hash")
+        if backend == "hash":
+            _ENCODER = False        # 用 False 表示"明确用哈希"
+        else:
+            try:
+                from encoder import get_encoder
+                _ENCODER = get_encoder(backend)
+            except Exception as e:  # noqa: BLE001
+                print(f"  [警告] 编码器加载失败，退回哈希：{type(e).__name__}: {e}")
+                _ENCODER = False
+    return None if _ENCODER is False else _ENCODER
 
 
 def cosine(a, b):
@@ -144,7 +171,11 @@ def cosine(a, b):
 class VectorIndex:
     def __init__(self, chunks):
         self.chunks = chunks
-        self.vecs = [embed(c) for c in chunks]
+        enc = _get_encoder()
+        if enc is not None:
+            self.vecs = enc.encode(list(chunks), batch_size=32)   # 真模型要批量，逐条太慢
+        else:
+            self.vecs = [embed(c) for c in chunks]
 
     def search(self, query, k=5):
         qv = embed(query)

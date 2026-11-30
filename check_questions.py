@@ -4,7 +4,11 @@
     .\\.venv\\Scripts\\python.exe check_questions.py
     .\\.venv\\Scripts\\python.exe check_questions.py --k 5
     .\\.venv\\Scripts\\python.exe check_questions.py --chunker fixed
-    .\\.venv\\Scripts\\python.exe check_questions.py --compare     # fixed vs heading 对比
+    .\\.venv\\Scripts\\python.exe check_questions.py --compare   # six 配置对比
+
+    # 换成真 embedding 再跑（Day 18）
+    $env:EMBED_BACKEND="fastembed"
+    .\\.venv\\Scripts\\python.exe check_questions.py --compare
 
 它回答一个问题：**这 8 条问题，检索器到底找没找对地方？**
 
@@ -12,14 +16,13 @@
     每题的 must_contain 是若干「必须在原文里出现」的锚点字符串。
     检索出 top-k 块之后，把这些块拼起来，看锚点还缺哪个 —— 缺了就是没找对。
 
-    为什么不看"答得对不对"：那要调模型、要人评，成本高且不稳定。
-    检索召回率是 RAG 唯一能自动、稳定、每天跑一遍的指标。
-
-这一步不花钱、2 秒跑完，所以你可以每改一次分块策略就重跑一次。
+性能注意（踩过的坑）：
+    索引必须「一个配置建一次，所有问题复用」。
+    早期版本把 VectorIndex 写在每题循环里，哈希时代看不出来，
+    换成真 embedding 后 8 题 × 6 配置 = 48 次重建，直接卡到十几分钟。
 """
 
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -43,44 +46,42 @@ def build_chunks(docs, chunker):
     return out
 
 
-def retrieve(texts, query, k, mode="hybrid"):
-    """三种检索方式，方便对比。返回 [(chunk_idx, 分数)]。"""
-    vi = R.VectorIndex(texts)
-    bm = R.BM25(texts)
+def build_index(chunker):
+    """建一次索引，供所有问题复用。（真 embedding 下这一步可能几秒到几十秒）"""
+    docs = load_corpus()
+    chunks = build_chunks(docs, chunker)
+    texts = [c["text"] for c in chunks]
+    return chunks, texts, R.VectorIndex(texts), R.BM25(texts)
 
+
+def retrieve(vi, bm, query, k, mode="hybrid"):
+    """在已建好的索引上检索。返回 [(chunk_idx, 分数)]。"""
     if mode == "vector":
         return vi.search(query, k)
     if mode == "bm25":
         return bm.search(query, k)
 
-    # hybrid：两路各召 12，RRF 融合后取前 k
     v = vi.search(query, 12)
     b = bm.search(query, 12)
-    fused = R.rrf([v, b])[:k]
-    return fused
+    return R.rrf([v, b])[:k]
 
 
-def brief(text, n=40):
-    return re.sub(r"\s+", " ", text).strip()[:n]
+def evaluate(chunker="heading", k=3, mode="hybrid", verbose=True, prebuilt=None):
+    if prebuilt is None:
+        prebuilt = build_index(chunker)
+    chunks, texts, vi, bm = prebuilt
 
-
-def evaluate(chunker="heading", k=3, mode="hybrid", verbose=True):
-    docs = load_corpus()
-    chunks = build_chunks(docs, chunker)
-    texts = [c["text"] for c in chunks]
     questions = [json.loads(l) for l in QUESTIONS.read_text(encoding="utf-8").splitlines() if l.strip()]
-
     rows, total_recall = [], 0.0
 
     for q in questions:
-        hits = retrieve(texts, q["question"], k, mode)
+        hits = retrieve(vi, bm, q["question"], k, mode)
         joined = "\n".join(texts[i] for i, _ in hits)
 
         missing = [a for a in q["must_contain"] if a not in joined]
         hit = len(q["must_contain"]) - len(missing)
         recall = hit / len(q["must_contain"])
 
-        # 这一题最"对"的那块排第几（用于看排序质量）
         first_rank = None
         for rank, (idx, _) in enumerate(hits, 1):
             if any(a in texts[idx] for a in q["must_contain"]):
@@ -90,8 +91,7 @@ def evaluate(chunker="heading", k=3, mode="hybrid", verbose=True):
         srcs = sorted({chunks[i]["doc"] for i, _ in hits})
         rows.append({
             "id": q["id"], "recall": recall, "missing": missing,
-            "rank": first_rank, "srcs": srcs,
-            "expect": q["source"],
+            "rank": first_rank, "srcs": srcs, "expect": q["source"],
         })
         total_recall += recall
 
@@ -109,10 +109,7 @@ def evaluate(chunker="heading", k=3, mode="hybrid", verbose=True):
 
 def main():
     args = sys.argv[1:]
-    k = 3
-    chunker = "heading"
-    mode = "hybrid"
-
+    k, chunker, mode = 3, "heading", "hybrid"
     for i, a in enumerate(args):
         if a == "--k" and i + 1 < len(args):
             k = int(args[i + 1])
@@ -123,13 +120,15 @@ def main():
 
     if "--compare" in args:
         print("=" * 72)
-        print("四种配置对比（同一个评测集）")
+        print(f"六种配置对比（同一个评测集，k={k}）")
         print("=" * 72)
         print(f"\n{'配置':<38} {'recall@' + str(k):>10}")
         print("-" * 72)
+
         for ch in ("fixed", "heading"):
+            pre = build_index(ch)          # 每种切法只建一次
             for md in ("vector", "bm25", "hybrid"):
-                avg, rows = evaluate(chunker=ch, k=k, mode=md, verbose=False)
+                avg, rows = evaluate(chunker=ch, k=k, mode=md, verbose=False, prebuilt=pre)
                 perfect = sum(1 for r in rows if r["recall"] == 1.0)
                 print(f"{ch + ' + ' + md:<38} {avg:>9.0%}   ({perfect}/{len(rows)} 题全中)")
         return
@@ -148,9 +147,9 @@ def main():
     print("-" * 72)
     print("""
 怎么用这个数字：
-  · 改分块策略前后各跑一次，对比 recall —— 这就是消融实验（W4 的核心素材）。
+  · 改分块或换 embedding 前后各跑一次 —— 这就是消融实验（W4 的素材）。
   · 全丢的题先看 must_contain：锚点是不是写得太"死"（原文里其实是同义说法）。
-  · 部分命中的题最值得看：说明检索到了相关文档，但没覆盖到关键句子 → 块切小了，或 rerank 排错了。""")
+  · 部分命中的题最值得看：检索到了相关文档，但没覆盖关键句子 → 块切小了，或排序错了。""")
 
 
 if __name__ == "__main__":
