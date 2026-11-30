@@ -62,10 +62,16 @@ def chunk_by_heading(text, max_len=400):
 
     为什么加前缀？因为块被切出来之后，「## 学分要求」这个上下文就丢了，
     模型看到一堆数字不知道在说什么。前缀能让检索和生成都更准。
+
+    ⚠️ 必须跟踪代码块状态：
+        代码里的注释也是以 # 开头的（`# 按 tool_calls 顺序取结果`），
+        如果无脑匹配 ^#{1,4}\\s，注释会被当成标题，面包屑全错，
+        而且块会在注释行上被劈开 —— 这是实测出来的 bug。
     """
     chunks = []
     heading_stack = []
     buf = []
+    in_fence = False          # 是否处在 ``` 围栏内
 
     def flush():
         if buf:
@@ -76,7 +82,13 @@ def chunk_by_heading(text, max_len=400):
             buf.clear()
 
     for line in text.splitlines():
-        m = re.match(r"^(#{1,4})\s+(.*)$", line)
+        # 围栏开关：``` 本身不算标题，但要留在正文里（后面还要用）
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            buf.append(line)
+            continue
+
+        m = None if in_fence else re.match(r"^(#{1,4})\s+(.*)$", line)
         if m:
             flush()
             level = len(m.group(1))
