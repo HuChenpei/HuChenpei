@@ -4,6 +4,10 @@ python-dotenv>=1.0.0
 pydantic>=2.5.0
 
 # ---- 第三阶段（RAG）需要 ----
+# 文档解析（Day 16 起真实使用；pip 卡住时可用 --default-timeout=60 重试）
+python-docx>=1.1.0
+pypdf>=4.0.0
+
 # numpy>=1.26.0
 # 真实向量库二选一，先用 Chroma 上手
 # chromadb>=0.4.22

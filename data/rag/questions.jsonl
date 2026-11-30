@@ -1,0 +1,8 @@
+{"id": "q1", "question": "一次工具调用最少要几次 HTTP 请求？为什么？", "answer": "2 次。模型先输出 tool_calls 申请，执行后作为 tool 消息回填，再请求一次拿最终答案（轮数 + 1）。", "must_contain": ["轮数 + 1", "tool_calls"], "source": "W2-function-calling-笔记.md"}
+{"id": "q2", "question": "滑窗裁剪和摘要压缩，哪个会让模型真的忘掉前面聊过的事？", "answer": "滑窗。它把早期消息整段丢弃，信息永久消失；摘要是有损压缩，还能记住要点。", "must_contain": ["滑窗", "永久消失"], "source": "W2-Day13-上下文裁剪速记.md"}
+{"id": "q3", "question": "流式响应里，为什么 arguments 要用 += 拼接，而 id 和 name 用 = 赋值？", "answer": "因为 arguments 被切成很多片重复出现，需要拼接；id 和 name 只在第一片出现一次，直接覆盖。", "must_contain": ["arguments", "第一片"], "source": "W2-function-calling-笔记.md"}
+{"id": "q4", "question": "同样一段一万多 token 的输入，缓存命中能便宜多少倍？", "answer": "约 26 倍。实测未命中 $0.002095、命中 $0.000082。", "must_contain": ["26 倍", "缓存"], "source": "W2-Day13-上下文裁剪速记.md"}
+{"id": "q5", "question": "RAG 阶段需要掌握哪六件事？", "answer": "分块、Embedding、BM25、RRF 融合、Rerank、带引用生成。", "must_contain": ["RRF", "Rerank"], "source": "Agent实习冲刺包_知识与资源.docx"}
+{"id": "q6", "question": "W1 那一周我真正想明白了哪几件事？", "answer": "模型没有记忆、流式的价值是首字延迟、以及另外三条踩坑。", "must_contain": ["我原来以为", "首字"], "source": "W1-第一周踩坑记录.md"}
+{"id": "q7", "question": "流式输出的价值到底是什么？总耗时变短了吗？", "answer": "不是变快，是首字延迟变短：总耗时几乎一样，用户等待从 2.3 秒变成 0.7 秒。", "must_contain": ["TTFT", "首字"], "source": "W1-第一周踩坑记录.md"}
+{"id": "q8", "question": "数据结构这门课几学分、谁教？", "answer": "示例语料里的培养方案信息，需要检索 handbook.md。", "must_contain": ["学分"], "source": "handbook.md"}

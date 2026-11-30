@@ -30,3 +30,9 @@ desktop.ini
 
 # ===== 生成的产物（跑 make_demo_db.py 会重建，不进仓库）=====
 data/demo.db
+
+# ===== RAG 语料 =====
+# raw/ 是第三方材料（冲刺包 docx 等），不适合公开
+# corpus/ 是解析产物，跑 docparse.py 可重建
+data/rag/raw/
+data/rag/corpus/
