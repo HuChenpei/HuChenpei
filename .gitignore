@@ -42,3 +42,7 @@ fastembed_cache/
 
 # 向量索引（embed_build.py 可重建）
 data/rag/index/
+
+# 向量库本地数据（可重建）
+data/rag/chroma/
+chroma_test*/
