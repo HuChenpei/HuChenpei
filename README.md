@@ -8,6 +8,15 @@
 
 ---
 
+## 我的项目
+
+| 仓库 | 一句话 | 技术点 |
+|---|---|---|
+| [**docx-rag-filler**](https://github.com/HuChenpei/docx-rag-filler) | 给带 `{{占位符}}` 的 Word 模板自动填充内容，保留原格式，未命中字段标「待补充」而非编造 | LangGraph 编排 · 本地 RAG · 内存向量库 · 格式保留回填 |
+| [**agent-learning**](https://github.com/HuChenpei/HuChenpei) | 本页这个仓库：从零手写 LLM 应用全链路，每层都自己实现再用量化评测验证 | Function Calling · RAG 全链路 · 分块四策略 · embedding 升级 · recall@k 评测 |
+
+---
+
 ## 关于这个仓库
 
 从零手写 **LLM 应用全链路**：Function Calling、RAG 检索与评测、向量库接入、上下文管理与服务化。
