@@ -104,6 +104,11 @@ def text_of(message):
 PRICE_IN = 0.0021
 PRICE_OUT = 0.0085
 
+# 最近一次调用的 usage。必须在模块级先声明：
+# chat() 里虽然写了 global LAST_USAGE，但那只在"调用之后"才创建这个变量；
+# 如果上层在第一次调用前就 `from common import LAST_USAGE`，会 ImportError。
+LAST_USAGE = None
+
 
 def cost_of(usage):
     """把 usage 换算成人民币。注意价格是按「千 token」定的，所以要除以 1000。"""
