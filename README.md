@@ -1,232 +1,157 @@
-# Agent 实习准备 · starter
+# agent-learning
 
-用手写代码把「大模型应用」这一套拆开来看的练习项目。
-不是教程仓库，是一个**边学边长的实验台** —— 每周往里加东西。
+从零手写 **LLM 应用全链路**：Function Calling、RAG 检索与评测、向量库接入、上下文管理与服务化。
+不是教程复刻，是一个**边学边长的实验台**——每一层都自己实现一遍，再用评测数据验证改动。
 
-> 这个文件只讲**代码本身**：怎么跑、每个文件干什么、为什么这么选。
-> 学习计划、时间安排、看什么课，都不在这里 —— 见文末「文档分工」。
+> 核心原则：**不依赖框架**。LangChain / LlamaIndex 里做的事，这里都手写一遍，
+> 这样才知道每个抽象在替你解决什么问题、以及它解决不了什么。
 
 ---
 
-## 一、怎么跑
+## 一、这个仓库证明了什么
 
-### 环境
+| 能力 | 实测结果 | 位置 |
+|---|---|---|
+| RAG 全链路（解析 → 分块 → 向量化 → 混合检索 → 融合 → 重排） | 标注集 **recall@3 81% → 100%**（8/8） | `s03_rag.py` / `chunker.py` |
+| PDF 解析的字符级坑 | 定位并修复 **康熙部首字形 72 处**（修复前关键词检索全失配） | `docparse.py` |
+| 分块策略对比 | 四类分块（定长 / 递归 / 结构 / 父子块），句子完整率 **21% → 64%** | `chunker.py` |
+| embedding 升级 | all-MiniLM（英文）→ **bge-small-zh**，recall@3 **29% → 71%** | `encoder.py` |
+| 向量库接入 | Chroma 建库 + CRUD + 元数据过滤；与暴力检索对比（一致性 8/8） | `vector_store.py` |
+| Function Calling | 手写 `tool_calls` 循环：并发、8s 批次超时、失败回填自愈、防死循环 | `agent_loop.py` |
+| 上下文管理 | 前缀缓存使同量 token 成本降约 **26 倍**；滑窗 / 摘要两级裁剪 | `context.py` / `long_chat.py` |
+| 端到端评测 | 4 组配置 baseline（检索命中 / 答案覆盖 / 引用 / 拒答 / 成本） | `rag_e2e.py` |
 
-```bash
-# Python 3.13（3.11+ 都行）
-cd starter
-python -m venv .venv
-.venv\Scripts\activate          # Windows；macOS/Linux 用 source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-Windows PowerShell 注意：运行 venv 里的 Python 必须写 `.\` 开头，
-否则 PowerShell 会把 `.venv` 当成模块名，报「无法加载模块」。
-
-### 配置
-
-复制 `.env.example` 为 `.env`，填入 Key：
-
-```ini
-LLM_API_KEY=sk-你的key
-LLM_BASE_URL=https://api.deepseek.com
-LLM_MODEL=deepseek-flash
-```
-
-`.env` 已在 `.gitignore` 里，不会被提交。
-
-### 常用命令
-
-```bash
-# 冒烟测试（4 次调用，约 ¥0.001，10 秒）—— 改完 common.py 先跑这个
-.venv\Scripts\python.exe s01_client.py
-
-# 流式与 SSE 原理
-.venv\Scripts\python.exe stream_lab.py 1
-
-# 结构化输出与校验重试
-.venv\Scripts\python.exe json_lab.py 3
-
-# 启动 HTTP 服务（改完代码自动重启）
-.venv\Scripts\python.exe -m uvicorn server:app --reload --port 8000
-
-# 停服务：在那个终端按 Ctrl+C（--reload 模式可能要按两次）
-
-# ---- W2 ----
-
-# 手写工具调用循环（3 个用例 + 模糊工具实验）
-.venv\Scripts\python.exe agent_loop.py
-
-# 三份 prompt 模板 + 三种校验器
-.venv\Scripts\python.exe prompts\run_prompts.py
-
-# 造演示数据库（只需跑一次；demo.db 不进仓库）
-.venv\Scripts\python.exe make_demo_db.py
-
-# 上下文成本六个实验（~10 次调用，低谷价几分钱）
-.venv\Scripts\python.exe long_chat.py
-```
+> 所有数字都来自仓库里的脚本，可直接复跑：`check_questions.py --compare`、`chunker.py`、`rag_e2e.py --summary`。
 
 ---
 
 ## 二、目录结构
 
-### 基础层
-
-| 文件 | 作用 |
-|---|---|
-| `common.py` | 最小可用的调用封装（**故意不加重试**，作为对照基线） |
-| `llm_client.py` | 硬化版封装：超时 / 重试 / 结构化日志 |
-
-### W1 · 环境与调用
-
-| 文件 | 练什么 |
-|---|---|
-| `hello_llm.py` | 第一个 chat completion，15 行，逐行注释 |
-| `s01_client.py` | 阶段一总复习：调用 / 流式 / 结构化 / 算钱 |
-| `chat_loop.py` | 多轮对话 + 上下文滑窗裁剪 |
-| `params_lab.py` | 参数实验台：system 权重、temperature、max_tokens、top_p |
-| `build_client.py` | 封装是怎么一步步补出来的（v1→v7） |
-| `stream_lab.py` | SSE 原理、chunk 结构、usage 统计、原始字节 |
-| `json_lab.py` | JSON mode、Pydantic 校验、失败重试、schema 约束 |
-| `server.py` + `static/index.html` | FastAPI 服务 + 网页聊天界面 |
-
-### W2 · Function Calling（11-09 → 11-26）
-
-| 文件 | 练什么 |
-|---|---|
-| `s02_tools.py` | 第一版手写循环（带 2 个 TODO，留作对照） |
-| `agent_loop.py` | 完整版：三个工具 + 并发 + 批次超时 + 防死循环 + 参数校验 |
-| `agent_loop_v2.py` | 早期另一版实现，**参考用，非主线**（见文末说明） |
-| `prompts/` | 三份可执行 prompt 契约（抽取 / 分类 / 生成）+ 三种校验器 |
-| `tools_real.py` | 三个真工具：DeepSeek 搜索 / 安全计算 / SQLite 只读查询 |
-| `make_demo_db.py` | 造 `data/demo.db`（8 学生 / 6 课 / 31 条成绩） |
-| `context.py` | 上下文计量与裁剪：滑窗 / 摘要 / 工具调用配对校验 |
-| `long_chat.py` | 六个实验：估算器校准、O(n²)、三种裁法、延迟、缓存、算账 |
-
-`server.py` 在这周加了一个 `/chat/agent` 接口：带工具的流式对话，
-前端多一个「用工具」开关和工具调用轨迹。
-
-### W3 起（待做）
-
-| 文件 | 对应周 |
-|---|---|
-| `s03_rag.py` | W3–W4 · RAG 检索 |
-| `s04_eval.py` | W4 · 评测与消融实验 |
-| `s05_react.py` | W5 · 手写 ReAct |
-| `s06_langgraph.py` | W6 · LangGraph 图编排 |
-| `s07_mcp_server.py` | W7 · MCP server |
-
-### 其他
-
 ```
-data/handbook.md          示例语料（换成自己的资料）
-eval/questions.jsonl      评测集模板
-llm_calls.jsonl           结构化调用日志（每次调用一行 JSON）
-notes/                    学习笔记
+├── 基础链路
+│   ├── common.py            最小 chat 封装（OpenAI 兼容 API + usage 统计）
+│   ├── chat_loop.py         多轮对话
+│   ├── s02_tools.py         工具 schema 与调用骨架（含 TODO 版，保留作对照）
+│   ├── agent_loop.py        手写 Agent 循环：并行工具、批次超时、防死循环
+│   └── tools_real.py        三个真实工具：联网搜索 / AST 安全求值 / SQLite 只读
+│
+├── Prompt 工程
+│   └── prompts/             三套模板（抽取 / 分类 / 生成）+ 校验失败回填重试
+│
+├── 上下文
+│   ├── context.py           token 估算、配对校验、滑窗 / 摘要裁剪、成本换算
+│   └── long_chat.py         6 个实验：校准、O(n²)、裁剪策略、缓存收益
+│
+├── RAG
+│   ├── docparse.py          md / docx / pdf 解析清洗（康熙部首归一、表格管道化）
+│   ├── s03_rag.py           手写检索：向量 + BM25 + RRF + 重排 + Pipeline
+│   ├── chunker.py           四类分块策略 + 四指标对比
+│   ├── encoder.py           embedding 接口层（hash / fastembed / API 三种后端）
+│   ├── embed_build.py       批量向量化 + 落盘 + 成本报告
+│   ├── vector_store.py      Chroma 接入：建库 / CRUD / 元数据过滤
+│   ├── check_questions.py   recall@k 评测（六配置对比）
+│   ├── rag_e2e.py           端到端 baseline（检索 + 生成 + 拒答 + 成本）
+│   ├── rag_walkthrough.py   六环节逐步演示（不调模型，只打印中间数据）
+│   └── rag_min_practice.py  检索手写练习：五步骨架 + 自动对照参考实现
+│
+├── 其他
+│   ├── server.py            FastAPI + SSE 流式服务
+│   ├── desensitize.py       可逆脱敏：占位符替换 + 本地映射表还原
+│   └── notes/               每天的知识笔记与踩坑记录
 ```
 
 ---
 
-## 三、技术选型与为什么
+## 三、快速开始
 
-> 这一节是给面试准备的：每个选择都要能说出「为什么是它，不是什么」。
+```powershell
+python -m venv .venv
+.\.venv\Scripts\activate
+pip install -r requirements.txt
 
-**模型：DeepSeek `deepseek-flash`**
-便宜（输出 $1.2/百万 token）、兼容 OpenAI 协议（换模型只改 `.env` 两行）、
-支持 function calling 和 JSON mode。
+copy .env.example .env      # 填入 LLM_API_KEY / LLM_BASE_URL / LLM_MODEL
+```
 
-**为什么关掉思考模式？**
-V4 默认开启 thinking，会先输出 `reasoning_content` 再给答案。带来两个问题：
-① `temperature` 被忽略；② 带 `tools` 时必须把上一轮 `reasoning_content` 原样回传，
-否则 400。练习阶段要的是可预期行为，所以 `common.py` 里默认 `thinking: disabled`。
+> Windows PowerShell 里运行 venv 内的 Python 必须写 `.\` 开头，
+> 否则会被当成模块名，报「无法加载模块」。
 
-**为什么 `common.py` 故意不加重试？**
-它是对照基线，`llm_client.py` 才是硬化版。**没有基线就看不出「加了重试」值多少钱** ——
-和 RAG 里要保留「只用向量检索」那组配置是同一个道理。
+### 最值得先跑的三个
 
-**为什么用 `AsyncOpenAI` 而不是 `OpenAI`？**
-同步 SDK 在 `async def` 里调用会阻塞事件循环，一个请求卡住整台服务器。
-流式接口必须用异步客户端。
+```powershell
+# 1. 六环节逐步演示：看每一步的数据长什么样（不花钱）
+.\.venv\Scripts\python.exe rag_walkthrough.py
 
-**为什么 SSE 而不是 WebSocket？**
-聊天只需要服务端单向推送；SSE 基于普通 HTTP，穿代理/防火墙容易，
-浏览器 `EventSource` 还能自动重连。WebSocket 是双向协议，这里属于过剩。
+# 2. 检索评测：六种配置的 recall@k 对比
+.\.venv\Scripts\python.exe check_questions.py --compare
 
-**为什么流式要加 `X-Accel-Buffering: no`？**
-Nginx 默认会缓冲响应，把 SSE 攒成一坨再发。本地测试是流式的，一上服务器就变成整段蹦出。
+# 3. 分块策略对比：块数 / recall / 句子完整率 / 碎片率
+.\.venv\Scripts\python.exe chunker.py
+```
 
-**为什么多轮对话由前端传 `history`？**
-服务端保持无状态：可随时重启、可水平扩容，上下文由客户端带着走。
-代价是历史越长每轮 token 越多，后面要靠裁剪 / 摘要 / 检索式记忆解决。
+换真 embedding 再跑一遍（对比收益）：
 
-**为什么前端用原生 JS，不引 React？**
-200 行能做完的事，先知道框架在替你做什么，再决定要不要用。
-
----
-
-## 四、踩过的坑
-
-按时间顺序，每条都是真实踩到的。
-
-| # | 现象 | 原因 | 结论 |
-|---|---|---|---|
-| 1 | `pip install` 卡住 | 默认走国外源 | 配清华镜像 `pip config set global.index-url` |
-| 2 | `python` 找不到 | 装 Python 没勾 Add to PATH | 重装并勾选 |
-| 3 | `ModuleNotFoundError` | 虚拟环境没激活 | 或用完整路径 `.venv\Scripts\python.exe` |
-| 4 | pip 升级中断，目录里多出 `pip-*` 垃圾 | 升级过程被打断 | 加进 `.gitignore`；别再 `pip install --upgrade pip` |
-| 5 | 带 tools 请求报 400 | V4 思考模式要求回传 `reasoning_content` | 关掉思考模式 |
-| 6 | 设了 `top_p=0.1` 但输出依然发散 | `deepseek-flash` 非思考模式下 `top_p` 被忽略 | **参数不是永远有效的，要实测** |
-| 7 | `json.loads` 对模型输出报错 | 输出裹了 ` ```json ` 围栏 | 写 `parse_json_loose()` |
-| 8 | JSON mode 报 400 | prompt 里没有 "json" 这个词 | JSON mode 的硬性要求 |
-| 9 | 强制枚举 + 重试，结果「杭州」变「上海」 | 模型被枚举逼着瞎选 | 关键字段留 `raw` 或放开类型 |
-| 10 | 流式页面整段蹦出来 | 前端没加 `flush`，或链路被缓冲 | `print(..., flush=True)` / `X-Accel-Buffering` |
-| 11 | PowerShell 跑 `.venv\...\python.exe` 报「无法加载模块」 | 相对路径要以 `.\` 开头 | 写 `.\.venv\Scripts\python.exe` |
-| 12 | 浏览器「拒绝连接」 | 服务器进程没在跑 | 先看终端有没有 `Uvicorn running` |
-
-### W1 收口补漏（11/08）
-
-Day 7 把前几天的欠账统一补掉：
-
-| 位置 | 原来 | 现在 |
-|---|---|---|
-| `s01_client.py::extract` | 正则裸剥围栏，失败直接抛 | 宽松 JSON 提取 + 校验失败回填重试（最多 2 次） |
-| `s01_client.py::step4_cost` | 只打印 token，不算钱 | 读 `common.LAST_USAGE`，按单价算本次金额 |
-| `json_lab.py::Candidate` | `city` 必填枚举，杭州被迫变上海 | 加 `city_raw` 存原值，`city` 允许留空 |
-| `server.py::build_messages` | 接口忽略 `history`，多轮对话无效 | 抽出 `build_messages`，`/chat` 与 `/chat/stream` 共用 |
-
-> 还没做（留到 W2）：`/chat/stream` 在上游异常时没有单独发 `error` 事件，
-> 前端只能靠连接中断来判断。补法是在 `event_generator` 里包一层 `try/except`，
-> 异常时 `yield data: {"error": "..."}`。
+```powershell
+$env:HF_ENDPOINT = "https://hf-mirror.com"
+$env:EMBED_BACKEND = "fastembed"
+.\.venv\Scripts\python.exe check_questions.py --compare
+```
 
 ---
 
-## 附：三个"参考实现"，别当成自己的成果
+## 四、几个关键判断（面试常问）
 
-仓库里有几个文件和主线不是一条线，面试前别自己搞混：
+**① 为什么手写而不上框架？**
+框架把「检索」包成一个函数，你就看不到向量与 BM25 的量纲差异、看不到 RRF 为什么要丢掉分数。
+这个仓库里 `VectorIndex.search`（5 行）、`BM25.search`（17 行）、`rrf`（8 行）就是检索的全部。
 
-| 文件 | 是什么 | 怎么处理 |
-|---|---|---|
-| `_archive_agent_loop_v0.py` | 第一版手写循环的备份 | 只读参考；diff 用 |
-| `_archive_agent_loop_v1.py` | Day 9 版本的备份 | 同上 |
-| `agent_loop_v2.py` | 早期另一版（带 timeout/并发/防重复），**不是主线** | 只读参考；主线是 `agent_loop.py` |
-| `s02_tools.py` | 计划表原本的骨架，带 2 个 TODO | 保留作对照，TODO 内容已在 `agent_loop.py` 实现 |
+**② 为什么哈希向量只能当基线？**
+字符二元组 + crc32 打桶，本质是「字面重合度」。实测 `cos('滑窗裁剪','摘要压缩') = 0.000`，
+而真模型是 0.366。它唯一的价值是验证链路通不通。
 
-判断标准很简单：**能不能不看代码，把 `agent_loop.py:394` 那 12 行重写出来。**
-能，这些备份就是学习痕迹；不能，它们就是别人的代码。
+**③ 为什么混合检索有时比单 BM25 还差？**
+假 embedding 时 hybrid 75% < BM25 81%——因为 RRF 会把噪声也抬进 top-3。
+换成真模型后两者持平。**融合的前提是每一路都靠谱。**
+
+**④ 分块和 embedding 哪个影响更大？**
+两个都影响，而且耦合：父子块在假向量下 81%（无优势），换真向量后 **100%**。
+效果 = 分块粒度 × 向量语义质量，缺一个都上不去。
+
+**⑤ 评测指标本身会骗人。**
+检索侧可以用字面锚点（原文必然出现），生成侧不行——模型会换说法。
+实测有一次把「内容完全正确」的回答判成错误，只因锚点要求 `永久消失` 四个字。
 
 ---
 
-## 附：这个仓库以外的文档
+## 五、已知局限
 
-代码之外的学习材料都在 `D:\learning\`，各管一块，**不重复**：
+- 评测集只有 8 条（RAG）/ 7 条（embedding），统计意义有限，差距可能含噪声
+- 重排用的是词面重合度占位实现，**还没接 cross-encoder**
+- 向量检索是暴力循环（flat），258 块够用，没做 ANN
+- 增量索引未实现：改一篇文档要全量重编码
+- `notes/` 是学习笔记，不是规范文档，部分结论带时间戳（当时成立，后续实验可能已推翻）
 
-| 想知道 | 看哪个 |
-|---|---|
-| 今天该做什么、这周该做什么 | `Agent实习冲刺包_学习计划表.xlsx` |
-| 某个任务缺哪块知识、补多久 | `Agent实习冲刺包_知识与资源.docx` |
-| 该看哪门课、看哪几节 | `Agent实习冲刺包_视频跟练路径.docx` |
-| 卡住了、不知道从哪下手 | `Agent实习冲刺包_动手手册.docx` |
-| 面试题怎么答 | `Agent实习冲刺包_八股答案.docx` |
-| 简历怎么写 | `Agent实习冲刺包_简历模板.docx` |
-| 更长线的（20 周）路线 | `agent开发实习-20周学习规划.md` |
+---
+
+## 六、学习路径
+
+按天推进，每天一个可验收的产物，笔记在 [`notes/`](notes/)：
+
+```
+Day 8  function calling 原理        → 两轮 HTTP、tool_calls 配对
+Day 9  手写 Agent 循环              → agent_loop.py
+Day 10 多工具并发与超时             → 8s 批次超时、失败回填
+Day 11 Prompt 工程                  → prompts/ 三模板 + 校验重试
+Day 12 真实工具接入                 → web_search / calculate / SQLite
+Day 13 上下文裁剪与成本             → 滑窗 / 摘要 / 前缀缓存 26 倍
+Day 16 文档解析清洗                 → 康熙部首 72 处、22 张表格
+Day 17 分块策略                     → 四类对比 + 句子完整率
+Day 18 向量化与选型                 → bge-small-zh、批量、成本
+Day 19 向量库接入                   → Chroma CRUD + 元数据过滤
+Day 20 端到端 baseline              → 四组配置 + 拒答测试
+```
+
+---
+
+## 七、License
+
+MIT
