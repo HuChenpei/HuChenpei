@@ -46,3 +46,7 @@ data/rag/index/
 # 向量库本地数据（可重建）
 data/rag/chroma/
 chroma_test*/
+
+# 某些工具（chroma/onnx）在 cwd 留下的临时探测文件，内容是 "blat"
+[0-9a-z_]{6,10}
+blat
